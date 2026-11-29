@@ -248,3 +248,75 @@ func TestWait(t *testing.T) {
 		t.Fatalf("read error: %v", err)
 	}
 }
+
+func TestCancel(t *testing.T) {
+	ctx := context.Background()
+	s := NewMemoryStore(func() time.Time { return t0 })
+	mk := func(id string, to ...State) {
+		if _, _, err := s.Create(ctx, &Operation{ID: id, Kind: "k", Steps: 2}, ""); err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range to {
+			if _, err := s.Update(ctx, id, func(o *Operation) error { return Transition(o, st, t0) }); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	const queued, waiting, submitted, committed = "op_aaaaaaaaaaaaaaaaaaaaaaaaaa", "op_bbbbbbbbbbbbbbbbbbbbbbbbbb", "op_cccccccccccccccccccccccccc", "op_dddddddddddddddddddddddddd"
+	mk(queued)
+	mk(waiting, AwaitingSigner)
+	mk(submitted, Submitted)
+	mk(committed, Submitted, Committed)
+
+	// queued: cancelled at once
+	op, err := Cancel(ctx, s, queued, t0)
+	if err != nil || op.State != Cancelled {
+		t.Fatalf("queued: %+v %v", op, err)
+	}
+	// waiting for a signer: a request the worker acts on; asking twice changes nothing
+	op, err = Cancel(ctx, s, waiting, t0)
+	if err != nil || op.State != AwaitingSigner || !op.CancelRequested {
+		t.Fatalf("awaiting signer: %+v %v", op, err)
+	}
+	again, err := Cancel(ctx, s, waiting, t0)
+	if err != nil || again.Seq != op.Seq {
+		t.Fatalf("second cancel: %+v %v", again, err)
+	}
+	// too late: with the ledger, finished, or already cancelled
+	for id, st := range map[string]State{submitted: Submitted, committed: Committed, queued: Cancelled} {
+		before, _ := s.Get(ctx, id)
+		_, err := Cancel(ctx, s, id, t0)
+		var nc *NotCancellable
+		if !errors.Is(err, ErrNotCancellable) || !errors.As(err, &nc) || nc.State != st || nc.ID != id {
+			t.Fatalf("%s: %v", st, err)
+		}
+		ae := nc.APIError()
+		if ae.Status != 409 || ae.Code != CodeNotCancellable {
+			t.Fatalf("%s: %+v", st, ae)
+		}
+		if after, _ := s.Get(ctx, id); after.Seq != before.Seq {
+			t.Fatalf("%s: a refused cancel changed it", st)
+		}
+	}
+	if _, err := Cancel(ctx, s, "op_nonexistentnonexistentnon", t0); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}
+
+func TestNotCancellableGolden(t *testing.T) {
+	raw, err := os.ReadFile("testdata/operation.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := json.Marshal((&NotCancellable{ID: "op_abcdefghijklmnopqrstuvwxyz", State: Submitted}).APIError())
+	var a, b any
+	_ = json.Unmarshal(f["notCancellable"], &a)
+	_ = json.Unmarshal(got, &b)
+	if !reflect.DeepEqual(a, b) {
+		t.Fatalf("409 body:\n got %s\nwant %s", got, f["notCancellable"])
+	}
+}
