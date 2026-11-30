@@ -1,10 +1,16 @@
 # Shared by every daml-escrow repo (docs/REPOSITORIES.md); the source is daml-escrow. Edit it there, then copy
 # it over unchanged.
 #
-# Signed commits: every commit in a PR must be Verified on GitHub and carry Signed-off-by (merge commits are
-# exempt from the sign-off). Shared files: outside daml-escrow, the files below must match its main. It is
-# private, so that job reads it with ESCROW_READ_TOKEN (Contents: read on daml-escrow only); without the
-# secret it warns and passes.
+# One job, because Actions bills each job rounded up to a whole minute and these checks take seconds (owner,
+# 2026-11-30). On a PR:
+# - Signed commits: every commit must be Verified on GitHub and carry Signed-off-by (merge commits are exempt
+#   from the sign-off). The ruleset's required signatures also block an unverified commit at merge; this says so
+#   when the PR opens, and the sign-off has no ruleset rule.
+# - graphify-out untouched: graphify-out/ is regenerated and committed on main by update-graph.yml after merge;
+#   a PR that changes it conflicts with that bot's commits.
+# - Release script: scripts/test-next-version.sh.
+# - Shared files, outside daml-escrow: the files below must match its main. It is private, so this reads it with
+#   ESCROW_READ_TOKEN (Contents: read on daml-escrow only); without the secret it warns and passes. Also weekly.
 name: repo-policy
 
 on:
@@ -18,12 +24,24 @@ permissions:
   pull-requests: read
 
 jobs:
-  signed-commits:
-    name: Signed commits
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+  policy:
+    name: Repo policy
+    runs-on: ubuntu-26.04
     steps:
-      - name: Check every commit in the PR
+      # Only what these checks read: no code, no graphify-out (the diff below needs only trees).
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/
+            /docs/REPOSITORIES.md
+            /.claude/skills/github-ci/SKILL.md
+            /.github/
+
+      - name: Signed commits
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -32,7 +50,7 @@ jobs:
           set -euo pipefail
           gh api --paginate "repos/${REPO}/pulls/${PR}/commits" \
             --jq '.[] | [.sha[0:12], (.commit.verification.verified|tostring), (.parents|length|tostring),
-                  ((.commit.message|test("(?m)^Signed-off-by: "))|tostring)] | @tsv' > commits.tsv
+                  ((.commit.message|test("(?m)^Signed-off-by: "))|tostring)] | @tsv' > "$RUNNER_TEMP/commits.tsv"
           bad=0
           while IFS=$'\t' read -r sha verified parents signedoff; do
             if [ "$verified" != "true" ]; then
@@ -41,17 +59,29 @@ jobs:
             if [ "$parents" = "1" ] && [ "$signedoff" != "true" ]; then
               echo "::error::${sha} has no Signed-off-by: commit with -s."; bad=1
             fi
-          done < commits.tsv
-          echo "$(wc -l < commits.tsv) commit(s) checked."
+          done < "$RUNNER_TEMP/commits.tsv"
+          echo "$(wc -l < "$RUNNER_TEMP/commits.tsv") commit(s) checked."
           exit $bad
 
-  shared-files:
-    name: Shared files
-    if: github.repository != 'vdatacloud/daml-escrow'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - name: Compare with daml-escrow main
+      # HEAD is the PR merged onto the current main; HEAD^1 is that main, so only the PR's own changes show (the
+      # event's base.sha is fixed when the PR event fires, and a graph refresh landing in between looked like the
+      # PR's).
+      - name: graphify-out not modified
+        if: github.event_name == 'pull_request'
+        run: |
+          changed="$(git diff --name-only HEAD^1 HEAD -- graphify-out/ | head -20)"
+          if [ -n "$changed" ]; then
+            echo "::error::This PR modifies graphify-out/, which is regenerated on main after merge. Drop those changes (git checkout origin/main -- graphify-out)."
+            echo "$changed"
+            exit 1
+          fi
+
+      - name: Release script tests
+        if: github.event_name == 'pull_request'
+        run: bash scripts/test-next-version.sh
+
+      - name: Shared files
+        if: github.repository != 'vdatacloud/daml-escrow'
         env:
           ESCROW_READ_TOKEN: ${{ secrets.ESCROW_READ_TOKEN }}
         run: |
@@ -64,8 +94,8 @@ jobs:
           for f in docs/REPOSITORIES.md .claude/skills/github-ci/SKILL.md \
                    .github/pull_request_template.md .github/workflows/repo-policy.yml; do
             curl -fsSL -H "Authorization: Bearer ${ESCROW_READ_TOKEN}" -H "Accept: application/vnd.github.raw" \
-              "https://api.github.com/repos/vdatacloud/daml-escrow/contents/${f}?ref=main" -o source.tmp
-            if ! diff -u source.tmp "$f"; then
+              "https://api.github.com/repos/vdatacloud/daml-escrow/contents/${f}?ref=main" -o "$RUNNER_TEMP/source.tmp"
+            if ! diff -u "$RUNNER_TEMP/source.tmp" "$f"; then
               echo "::error file=${f}::Out of date with daml-escrow. Copy its ${f} over this file unchanged."
               bad=1
             fi

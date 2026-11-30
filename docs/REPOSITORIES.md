@@ -14,12 +14,13 @@ Each repo is a sibling checkout (`../<name>`), merges only through PRs to `main`
 
 ## Shared files
 
-These are identical in every repo. The `Shared files` job in `.github/workflows/repo-policy.yml` fails a PR (and a
-weekly run) in a sibling whose copy differs from `daml-escrow`'s `main`:
+These are identical in every repo. The `Repo policy` job in `.github/workflows/repo-policy.yml` (its Shared files
+step) fails a PR (and a weekly run) in a sibling whose copy differs from `daml-escrow`'s `main`:
 
 - `.claude/skills/github-ci/SKILL.md`: the Git and CI rules
 - `.github/pull_request_template.md`
-- `.github/workflows/repo-policy.yml`: signed commits and this check
+- `.github/workflows/repo-policy.yml`: one `Repo policy` job (signed commits, graphify-out untouched, the release
+  script, and this check; one job because Actions bills each job rounded up to a minute)
 - `docs/REPOSITORIES.md`: this file
 
 To change one, change it in `daml-escrow` first, merge, then copy it unchanged to each sibling. The siblings read
