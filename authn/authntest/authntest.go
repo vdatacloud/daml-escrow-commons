@@ -46,6 +46,12 @@ func (i *Issuer) KeySet() oidc.KeySet {
 	return &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{i.key.Public()}}
 }
 
+// JWKS is the issuer's public key as a JSON Web Key Set, for a test server
+// that stands in for the provider's keys endpoint.
+func (i *Issuer) JWKS() jose.JSONWebKeySet {
+	return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: i.key.Public(), KeyID: "", Algorithm: string(jose.RS256), Use: "sig"}}}
+}
+
 // Verifier is a commons verifier that trusts this issuer.
 func (i *Issuer) Verifier() *authn.OIDCVerifier {
 	return authn.NewOIDCVerifierWithKeys(i.URL, i.Audience, i.KeySet())

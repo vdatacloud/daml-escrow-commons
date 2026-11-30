@@ -23,11 +23,21 @@ type Metadata struct {
 // same issuer (OpenID Connect Discovery 1.0, section 4.3) and a token
 // endpoint. A nil client uses a 15-second timeout.
 func Discover(ctx context.Context, client *http.Client, issuer string) (Metadata, error) {
+	return DiscoverAt(ctx, client, issuer, issuer)
+}
+
+// DiscoverAt fetches issuer's discovery document from url instead: the same
+// provider at an address the service reaches directly (WithDiscoveryURL).
+// The document must still name issuer. An empty url is issuer.
+func DiscoverAt(ctx context.Context, client *http.Client, url, issuer string) (Metadata, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 15 * time.Second}
 	}
+	if url == "" {
+		url = issuer
+	}
 	base := strings.TrimRight(issuer, "/")
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/.well-known/openid-configuration", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(url, "/")+"/.well-known/openid-configuration", nil)
 	if err != nil {
 		return Metadata{}, fmt.Errorf("oidc discovery request: %w", err)
 	}
