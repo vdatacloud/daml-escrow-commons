@@ -58,9 +58,19 @@ jobs:
           python -m pip install --upgrade pip
           pip install graphifyy==0.9.79  # pinned: bump deliberately, with a local upgrade to match
 
+      # With ANTHROPIC_API_KEY (an org secret, granted per repo) the graph also carries the docs: graphify
+      # extract adds an LLM pass over non-code files to the code's AST. Its semantic cache is in
+      # graphify-out/cache/semantic/ and is committed below, so each run re-reads only changed docs. Without the
+      # key (a repo not granted it), or if the extract fails, it falls back to the free code-only update.
       - name: Generate Codebase Graph
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           echo "🤖 Building structural memory map..."
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            graphify extract . --backend claude --model claude-sonnet-5-5 && exit 0
+            echo "::warning::graphify extract failed; falling back to the code-only update"
+          fi
           graphify update .
 
       - name: Commit and Push Updated Graph
