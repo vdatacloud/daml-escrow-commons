@@ -68,9 +68,22 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           echo "🤖 Building structural memory map..."
+          # extract's own guard refuses any write where one file yields fewer semantic nodes than last time,
+          # which happens on most runs (closed PLAN items, LLM variation). --allow-partial turns that off;
+          # the floor below puts back a coarser one: a graph over 5% smaller than the committed one is a
+          # hollow run, so the committed graph is kept and only the code is refreshed.
+          nodes() { python3 -c 'import json,sys; print(len(json.load(sys.stdin)["nodes"]))'; }
+          before="$(git show HEAD:graphify-out/graph.json 2>/dev/null | nodes || echo 0)"
           if [ -n "$ANTHROPIC_API_KEY" ]; then
-            graphify extract . --backend claude --model claude-sonnet-5-5 && exit 0
-            echo "::warning::graphify extract failed; falling back to the code-only update"
+            if graphify extract . --backend claude --model claude-sonnet-5-5 --allow-partial; then
+              after="$(nodes < graphify-out/graph.json)"
+              echo "Graph: $before -> $after nodes."
+              [ "$after" -ge $((before * 95 / 100)) ] && exit 0
+              echo "::warning::graphify extract shrank the graph from $before to $after nodes; keeping the committed graph"
+              git checkout -- graphify-out
+            else
+              echo "::warning::graphify extract failed; falling back to the code-only update"
+            fi
           fi
           graphify update .
 
