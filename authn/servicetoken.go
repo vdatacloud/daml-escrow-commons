@@ -15,6 +15,10 @@ type ServiceClient struct {
 	// Issuer is the main provider; its discovery document names the token
 	// endpoint when TokenURL is empty.
 	Issuer string
+	// DiscoveryURL, when set, is where the discovery document is read: the
+	// same provider at an address the service reaches directly
+	// (WithDiscoveryURL). The document must still name Issuer.
+	DiscoveryURL string
 	// TokenURL overrides discovery (a provider without it, or a test).
 	TokenURL     string
 	ClientID     string
@@ -41,7 +45,7 @@ func (c ServiceClient) TokenSource() func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
 		mu.Lock()
 		if src == nil {
-			meta, err := Discover(ctx, nil, c.Issuer)
+			meta, err := DiscoverAt(ctx, nil, c.DiscoveryURL, c.Issuer)
 			if err != nil {
 				mu.Unlock()
 				return "", fmt.Errorf("authn: service client token endpoint: %w", err)

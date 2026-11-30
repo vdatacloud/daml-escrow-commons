@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -19,13 +20,60 @@ type OIDCVerifier struct {
 	verifier *oidc.IDTokenVerifier
 }
 
+// VerifierOption configures NewOIDCVerifier.
+type VerifierOption func(*verifierOptions)
+
+type verifierOptions struct {
+	discoveryURL string
+}
+
+// WithDiscoveryURL reads the provider's discovery document and keys from url
+// instead of from the issuer: the same provider at an address the service
+// reaches directly (an in-cluster Keycloak whose public hostname is the
+// issuer; daml-escrow PLAN.md 112.1.3). The document must still name issuer,
+// and every token must still carry it. Empty: discover from the issuer.
+func WithDiscoveryURL(url string) VerifierOption {
+	return func(o *verifierOptions) { o.discoveryURL = url }
+}
+
 // NewOIDCVerifier discovers issuer's keys and checks tokens for audience.
-func NewOIDCVerifier(ctx context.Context, issuer, audience string) (*OIDCVerifier, error) {
-	provider, err := oidc.NewProvider(ctx, issuer)
+func NewOIDCVerifier(ctx context.Context, issuer, audience string, opts ...VerifierOption) (*OIDCVerifier, error) {
+	var o verifierOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	provider, err := discoverProvider(ctx, issuer, o.discoveryURL)
 	if err != nil {
-		return nil, fmt.Errorf("authn: discover issuer: %w", err)
+		return nil, err
 	}
 	return &OIDCVerifier{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}, nil
+}
+
+func discoverProvider(ctx context.Context, issuer, discoveryURL string) (*oidc.Provider, error) {
+	if discoveryURL == "" || strings.TrimRight(discoveryURL, "/") == strings.TrimRight(issuer, "/") {
+		provider, err := oidc.NewProvider(ctx, issuer)
+		if err != nil {
+			return nil, fmt.Errorf("authn: discover issuer: %w", err)
+		}
+		return provider, nil
+	}
+	// go-oidc takes the issuer from the context and then skips comparing it
+	// with the document's, so compare here: another provider at that address
+	// must not be trusted as this one.
+	provider, err := oidc.NewProvider(oidc.InsecureIssuerURLContext(ctx, issuer), discoveryURL)
+	if err != nil {
+		return nil, fmt.Errorf("authn: discover issuer at %s: %w", discoveryURL, err)
+	}
+	var doc struct {
+		Issuer string `json:"issuer"`
+	}
+	if err := provider.Claims(&doc); err != nil {
+		return nil, fmt.Errorf("authn: read discovery document at %s: %w", discoveryURL, err)
+	}
+	if strings.TrimRight(doc.Issuer, "/") != strings.TrimRight(issuer, "/") {
+		return nil, fmt.Errorf("authn: the discovery document at %s names issuer %q, not %q", discoveryURL, doc.Issuer, issuer)
+	}
+	return provider, nil
 }
 
 func uniqueScopes(lists ...[]string) []string {
