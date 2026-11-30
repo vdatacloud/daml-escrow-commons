@@ -26,6 +26,10 @@ func TestStartAndMintVerifyWithAuthn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if p.Claims.AuthTime == 0 || p.Claims.Issuer != is.URL() {
+		t.Fatalf("claims %+v", p.Claims)
+	}
+	p.Claims = authn.Claims{}
 	want := authn.Principal{Subject: "00uOperator", Email: "op@platform.devlocal", Scopes: []string{"platform:admin"}, ClientID: "operator-console-dev"}
 	if !reflect.DeepEqual(p, want) {
 		t.Fatalf("got %+v", p)

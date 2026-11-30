@@ -2,8 +2,8 @@
 // they are through the request: the subject, email, scopes and the OAuth
 // client (`cid`) the token was issued to.
 //
-// Every service on the platform trusts the same Okta authorization server and
-// audience, so each had its own near-identical verifier and middleware
+// Every service on the platform trusts the same main provider (Okta or
+// Keycloak) and audience, so each had its own near-identical verifier and middleware
 // (daml-escrow-identity, daml-escrow-platform, daml-escrow's escrow-api). This
 // package is the one copy, plus the client policy (policy.go) that keeps
 // operator scopes to the operator clients (daml-escrow PLAN.md Phase 104).
@@ -24,6 +24,9 @@ type Principal struct {
 	// ClientID is the OAuth client the token was issued to (`cid`, or `azp`).
 	// Client ids name applications, not people, and log in the clear.
 	ClientID string
+	// Claims are everything the token states (Scopes above are what is left
+	// after the client policy). Zero for a dev-bypass principal.
+	Claims Claims
 	// DevBypass marks a principal built from X-Dev-* headers (dev only).
 	DevBypass bool
 }

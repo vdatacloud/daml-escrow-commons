@@ -81,6 +81,7 @@ func TestOIDCVerifierReadsClaims(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			got.Claims = Claims{} // claims_test.go covers them
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %+v, want %+v", got, tc.want)
 			}

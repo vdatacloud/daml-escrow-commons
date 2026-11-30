@@ -2,8 +2,8 @@ package authn
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 )
@@ -13,8 +13,8 @@ type TokenVerifier interface {
 	Verify(ctx context.Context, rawToken string) (Principal, error)
 }
 
-// OIDCVerifier verifies access tokens from the shared Okta authorization
-// server: signature against its JWKS, issuer, audience and expiry.
+// OIDCVerifier verifies access tokens from the environment's main provider
+// (Okta or Keycloak, daml-escrow docs/AUTH_PROVIDERS.md): signature against its JWKS, issuer, audience and expiry.
 type OIDCVerifier struct {
 	verifier *oidc.IDTokenVerifier
 }
@@ -26,25 +26,6 @@ func NewOIDCVerifier(ctx context.Context, issuer, audience string) (*OIDCVerifie
 		return nil, fmt.Errorf("authn: discover issuer: %w", err)
 	}
 	return &OIDCVerifier{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}, nil
-}
-
-// claims are the claims read from an access token. Okta carries scopes as an
-// `scp` array, other providers (and dev-oidc) as a `scope` string: both are
-// read. Okta names the client `cid`; OIDC providers generally `azp`.
-type claims struct {
-	Email string   `json:"email"`
-	Scope string   `json:"scope"`
-	Scp   []string `json:"scp"`
-	CID   string   `json:"cid"`
-	AZP   string   `json:"azp"`
-}
-
-func (c claims) principal(subject string) Principal {
-	client := c.CID
-	if client == "" {
-		client = c.AZP
-	}
-	return Principal{Subject: subject, Email: c.Email, Scopes: uniqueScopes(strings.Fields(c.Scope), c.Scp), ClientID: client}
 }
 
 func uniqueScopes(lists ...[]string) []string {
@@ -63,15 +44,35 @@ func uniqueScopes(lists ...[]string) []string {
 
 // Verify checks rawToken and returns its principal (before any client policy).
 func (v *OIDCVerifier) Verify(ctx context.Context, rawToken string) (Principal, error) {
+	c, err := v.VerifyClaims(ctx, rawToken)
+	if err != nil {
+		return Principal{}, err
+	}
+	return c.Principal(), nil
+}
+
+// VerifyClaims checks rawToken and returns all its claims, for a service
+// that reads more than the Principal carries.
+func (v *OIDCVerifier) VerifyClaims(ctx context.Context, rawToken string) (Claims, error) {
 	tok, err := v.verifier.Verify(ctx, rawToken)
 	if err != nil {
-		return Principal{}, fmt.Errorf("authn: verify token: %w", err)
+		return Claims{}, fmt.Errorf("authn: verify token: %w", err)
 	}
-	var c claims
-	if err := tok.Claims(&c); err != nil {
-		return Principal{}, fmt.Errorf("authn: read claims: %w", err)
+	return ClaimsFromToken(tok)
+}
+
+// ClaimsFromToken normalizes a token go-oidc has verified.
+func ClaimsFromToken(tok *oidc.IDToken) (Claims, error) {
+	var payload json.RawMessage
+	if err := tok.Claims(&payload); err != nil {
+		return Claims{}, fmt.Errorf("authn: read claims: %w", err)
 	}
-	return c.principal(tok.Subject), nil
+	return DecodeClaims(tok.Issuer, tok.Subject, payload)
+}
+
+// Principal is the caller the claims describe, before any client policy.
+func (c Claims) Principal() Principal {
+	return Principal{Subject: c.Subject, Email: c.Email, Scopes: c.Scopes, ClientID: c.ClientID, Claims: c}
 }
 
 // NewOIDCVerifierWithKeys checks tokens against a fixed key set instead of
