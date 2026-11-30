@@ -1,80 +1,69 @@
 name: CI
 
+# Cost (owner, 2026-11-30; daml-escrow PLAN.md 112.0.9): Actions bills every job rounded up to a whole minute, so
+# there is one job per toolchain, not one per check. Each job reads the PR's changed files and skips its work when
+# none of them is its concern; the job still finishes green, so a required check never waits on a job that didn't
+# run. A change to this file runs everything. Checkout leaves graphify-out/ out: no job here reads it, and it is
+# most of the tree. Repo-wide checks (signed commits, shared files, graphify-out untouched, the release script)
+# are one job in repo-policy.yml. Not on pushes to main: release.yml re-runs build, vet and test there.
+# Integration branches run no CI: `make verify` locally.
 on:
   pull_request:
     branches:
       - main
-  push:
-    branches:
-      - main
+
+permissions:
+  contents: read
 
 jobs:
-  graphify-out-untouched:
-    # graphify-out/ is regenerated and committed on main by
-    # update-graph.yml after merge; a PR that also changes it conflicts with
-    # that bot's commits. Keep it out of PRs (see scripts/install-git-hooks.sh).
-    name: graphify-out not modified
-    if: github.event_name == 'pull_request'
+  go:
+    # Lint, build, unit tests and govulncheck.
+    name: Go
     runs-on: ubuntu-26.04
     steps:
-      - name: Checkout code
+      - name: Checkout code (without graphify-out)
         uses: actions/checkout@v5
         with:
-          fetch-depth: 0
+          fetch-depth: 2
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/graphify-out/
 
-      - name: Reject graphify-out changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      # HEAD is the PR merged onto main; HEAD^1 is that main.
+      - name: Does the PR touch Go?
+        id: scope
         run: |
-          changed="$(git diff --name-only "$BASE_SHA"...HEAD -- graphify-out/ | head -20)"
-          if [ -n "$changed" ]; then
-            echo "::error::This PR modifies graphify-out/, which is regenerated on main after merge. Drop those changes (e.g. git checkout origin/main -- graphify-out) and reinstall hooks with ./scripts/install-git-hooks.sh."
-            echo "$changed"
-            exit 1
+          if git diff --name-only HEAD^1 HEAD | grep -qvE '^(docs/|\.claude/)|^[^/]+\.md$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing for Go in this PR."
           fi
 
-  release-script:
-    name: Release script tests
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Test scripts/next-version.sh
-        run: bash scripts/test-next-version.sh
-
-  lint:
-    name: Go Lint
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
       - name: Set up Go
+        if: steps.scope.outputs.run == 'true'
         uses: actions/setup-go@v6
         with:
           go-version: '1.27'
 
-      - name: Run linter
-        uses: golangci/golangci-lint-action@v7
+      - name: Lint
+        if: steps.scope.outputs.run == 'true'
+        uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
           args: ./...
 
-  unit-tests:
-    name: Go Unit Tests
-    runs-on: ubuntu-26.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Set up Go
-        uses: actions/setup-go@v6
-        with:
-          go-version: '1.27'
-
       - name: Build
+        if: steps.scope.outputs.run == 'true'
         run: go build ./...
 
-      - name: Run unit tests
-        run: go test -v ./...
+      - name: Unit tests
+        if: steps.scope.outputs.run == 'true'
+        run: go test ./...
+
+      # Fails only when our code calls a vulnerable function; a vulnerable module we require but don't reach is
+      # reported, not failed (weekly on main too, vulnerabilities.yml).
+      - name: govulncheck
+        if: steps.scope.outputs.run == 'true'
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

@@ -1,37 +1,36 @@
 name: Vulnerabilities
 
-# daml-escrow PLAN.md TD-5: fail a PR that brings in a known vulnerability
-# our code reaches, and check main weekly so a newly published advisory
-# surfaces without a push. Same check as `make vuln-check`. Remediation
-# windows: daml-escrow docs/PLATFORM_OPS.md, "Vulnerability management".
+# Check main weekly so a newly published advisory surfaces without a push. A PR gets the same checks in ci.yml
+# (govulncheck in the Go job), so this no longer runs on PRs. One job:
+# Actions bills each job rounded up to a whole minute (daml-escrow PLAN.md 112.0.9).
 on:
-  pull_request:
-    branches:
-      - main
   schedule:
     - cron: '17 6 * * 1'
   workflow_dispatch:
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 permissions:
   contents: read
 
 jobs:
-  govulncheck:
-    name: Go (govulncheck)
+  vulnerabilities:
+    name: Vulnerabilities
     runs-on: ubuntu-26.04
     steps:
-      - name: Checkout code
+      - name: Checkout code (without graphify-out)
         uses: actions/checkout@v5
+        with:
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/graphify-out/
 
       - name: Set up Go
         uses: actions/setup-go@v6
         with:
           go-version: '1.27'
 
-      # Fails only when our code calls a vulnerable function; a vulnerable
-      # module we require but don't reach is reported, not failed.
-      - name: Run govulncheck
+      # Fails only when our code calls a vulnerable function; a vulnerable module we require but don't reach is
+      # reported, not failed.
+      - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...

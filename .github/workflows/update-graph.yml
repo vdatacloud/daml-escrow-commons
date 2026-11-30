@@ -37,6 +37,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          filter: blob:none  # history without old file contents
           ref: main
           token: ${{ steps.app-token.outputs.token }}
 
@@ -73,9 +74,16 @@ jobs:
           fi
           graphify update .
 
+      # graphify writes a dated copy of the previous graph each day (graphify-out/YYYY-MM-DD/) and an AST
+      # cache it rebuilds in seconds; git history already keeps every graph, so neither is committed
+      # (.gitignore). This untracks any still in the tree. The docs' semantic cache, which costs LLM calls to
+      # rebuild, stays.
+      - name: Drop what graphify rebuilds
+        run: git rm -r -q --cached --ignore-unmatch -- 'graphify-out/20*' graphify-out/cache/ast
+
       - name: Commit and Push Updated Graph
         uses: stefanzweifel/git-auto-commit-action@v5
         with:
           commit_message: "chore: automated graphify memory map update [skip ci]"
-          file_pattern: 'graphify-out/*'
+          file_pattern: graphify-out  # a directory, not a glob: git add skips the ignored paths inside it
           branch: main

@@ -12,3 +12,7 @@ go.work.sum
 # Editor/OS
 .DS_Store
 *.swp
+
+# graphify rebuilds these on every run; committing them doubled the repo each week (daml-escrow PLAN.md 112.0.9).
+graphify-out/20??-??-??/
+graphify-out/cache/ast/
