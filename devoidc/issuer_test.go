@@ -47,11 +47,15 @@ func TestDevOIDC_TokenVerifiesWithGoOIDC(t *testing.T) {
 		t.Fatalf("verify: %v", err)
 	}
 	var claims struct {
-		Email  string   `json:"email"`
-		Scopes []string `json:"scp"`
-		Role   string   `json:"role"`
+		Email         string   `json:"email"`
+		EmailVerified bool     `json:"email_verified"`
+		Scopes        []string `json:"scp"`
+		Role          string   `json:"role"`
 	}
 	_ = idt.Claims(&claims)
+	if !claims.EmailVerified {
+		t.Fatal("a dev persona's email is verified")
+	}
 	if idt.Subject != "joey@depositor.devlocal" || claims.Email != "joey@depositor.devlocal" || claims.Role != "Depositor" || strings.Join(claims.Scopes, " ") != "escrow:read escrow:write" {
 		t.Fatalf("claims: sub=%s %+v", idt.Subject, claims)
 	}
@@ -145,5 +149,27 @@ func TestDevOIDC_ClientCredentials(t *testing.T) {
 	missing, _ := http.PostForm(server.URL+"/token", url.Values{"grant_type": {"client_credentials"}})
 	if missing.StatusCode != http.StatusBadRequest {
 		t.Fatalf("no client: %d", missing.StatusCode)
+	}
+}
+
+// email_verified=false on /token mints an unverified email, for the tests of
+// a service that refuses one (daml-escrow PLAN.md 112.1.7).
+func TestDevOIDC_TokenUnverifiedEmail(t *testing.T) {
+	is, _ := New("http://issuer.test", "daml-escrow")
+	for want, form := range map[bool]string{true: "", false: "false"} {
+		tok, err := is.userToken("s", "s@bank.test", "daml-escrow", nil, map[string]string{"email_verified": form}, nil, 60)
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts := strings.Split(tok, ".")
+		raw, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var claims map[string]any
+		_ = json.Unmarshal(raw, &claims)
+		if claims["email_verified"] != want {
+			t.Errorf("email_verified=%q: claim %v, want %v", form, claims["email_verified"], want)
+		}
 	}
 }
