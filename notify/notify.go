@@ -58,6 +58,23 @@ type Recipient struct {
 	// AuditRef is the person's audit reference (auditref, "ref:..."), for a
 	// caller that holds only that.
 	AuditRef string `json:"auditRef,omitempty"`
+	// Invitation is an identity invitation's id, for someone invited who has
+	// not signed in (daml-escrow PLAN.md 112.1.7b). At send time the platform
+	// service asks identity to issue the invitation's link, which gives the
+	// address and a fresh token; the token fills the template's "inviteLink"
+	// and is never stored.
+	Invitation string `json:"invitation,omitempty"`
+}
+
+// set counts the recipient's fields that are set.
+func (r Recipient) set() int {
+	n := 0
+	for _, v := range []string{r.Subject, r.AuditRef, r.Invitation} {
+		if v != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // Message is one notice to one person.
@@ -141,11 +158,11 @@ func (m Message) Validate() error {
 		add("channel must be %q or %q", ChannelEmail, ChannelSMS)
 	}
 	switch r := m.Recipient; {
-	case r.Subject == "" && r.AuditRef == "":
-		add("recipient needs a subject or an auditRef")
-	case r.Subject != "" && r.AuditRef != "":
-		add("recipient takes a subject or an auditRef, not both")
-	case len(r.Subject) > MaxKeyBytes*2 || len(r.AuditRef) > MaxKeyBytes:
+	case r.set() == 0:
+		add("recipient needs a subject, an auditRef or an invitation")
+	case r.set() > 1:
+		add("recipient takes one of a subject, an auditRef or an invitation")
+	case len(r.Subject) > MaxKeyBytes*2 || len(r.AuditRef) > MaxKeyBytes || len(r.Invitation) > MaxKeyBytes:
 		add("recipient reference is too long")
 	}
 	if !templatePattern.MatchString(m.Template) || len(m.Template) > MaxKeyBytes {
