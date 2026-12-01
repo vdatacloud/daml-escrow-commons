@@ -18,6 +18,9 @@ type TokenVerifier interface {
 // (Okta or Keycloak, daml-escrow docs/AUTH_PROVIDERS.md): signature against its JWKS, issuer, audience and expiry.
 type OIDCVerifier struct {
 	verifier *oidc.IDTokenVerifier
+	// userInfo, when set, asks the provider whether an email is verified
+	// when the token doesn't say (WithUserInfoEmailVerified).
+	userInfo *userInfoEmail
 }
 
 // VerifierOption configures NewOIDCVerifier.
@@ -25,6 +28,7 @@ type VerifierOption func(*verifierOptions)
 
 type verifierOptions struct {
 	discoveryURL string
+	userInfo     bool
 }
 
 // WithDiscoveryURL reads the provider's discovery document and keys from url
@@ -46,7 +50,11 @@ func NewOIDCVerifier(ctx context.Context, issuer, audience string, opts ...Verif
 	if err != nil {
 		return nil, err
 	}
-	return &OIDCVerifier{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}, nil
+	v := &OIDCVerifier{verifier: provider.Verifier(&oidc.Config{ClientID: audience})}
+	if o.userInfo {
+		v.userInfo = newUserInfoEmail(provider)
+	}
+	return v, nil
 }
 
 func discoverProvider(ctx context.Context, issuer, discoveryURL string) (*oidc.Provider, error) {
@@ -106,7 +114,14 @@ func (v *OIDCVerifier) VerifyClaims(ctx context.Context, rawToken string) (Claim
 	if err != nil {
 		return Claims{}, fmt.Errorf("authn: verify token: %w", err)
 	}
-	return ClaimsFromToken(tok)
+	c, err := ClaimsFromToken(tok)
+	if err != nil {
+		return Claims{}, err
+	}
+	if v.userInfo != nil && c.Email != "" && c.EmailVerified == nil {
+		c.EmailVerified = v.userInfo.verified(ctx, rawToken, c.Email, tok.Expiry)
+	}
+	return c, nil
 }
 
 // ClaimsFromToken normalizes a token go-oidc has verified.
