@@ -28,6 +28,11 @@ func TestValidate_AcceptsAWellFormedMessage(t *testing.T) {
 	if err := sms.Validate(); err != nil {
 		t.Fatalf("Validate (sms, audit ref, no locale or params): %v", err)
 	}
+	inv := validMessage()
+	inv.Recipient = Recipient{Invitation: "7f0c2e1a-5b9d-4c1e-9a3f-2d6b8e4f1a00"}
+	if err := inv.Validate(); err != nil {
+		t.Fatalf("Validate (invitation): %v", err)
+	}
 }
 
 func TestValidate_Refusals(t *testing.T) {
@@ -41,8 +46,10 @@ func TestValidate_Refusals(t *testing.T) {
 		{"idempotency key too long", func(m *Message) { m.IdempotencyKey = strings.Repeat("k", MaxKeyBytes+1) }, "idempotencyKey must be"},
 		{"no tenant", func(m *Message) { m.TenantID = " " }, "tenantId is required"},
 		{"unknown channel", func(m *Message) { m.Channel = "fax" }, "channel must be"},
-		{"no recipient", func(m *Message) { m.Recipient = Recipient{} }, "needs a subject or an auditRef"},
-		{"both recipient refs", func(m *Message) { m.Recipient.AuditRef = "ref:1:s:00" }, "not both"},
+		{"no recipient", func(m *Message) { m.Recipient = Recipient{} }, "needs a subject, an auditRef or an invitation"},
+		{"both recipient refs", func(m *Message) { m.Recipient.AuditRef = "ref:1:s:00" }, "takes one of"},
+		{"subject and invitation", func(m *Message) { m.Recipient.Invitation = "inv-1" }, "takes one of"},
+		{"invitation too long", func(m *Message) { m.Recipient = Recipient{Invitation: strings.Repeat("i", MaxKeyBytes+1)} }, "too long"},
 		{"recipient too long", func(m *Message) { m.Recipient.Subject = strings.Repeat("s", MaxKeyBytes*2+1) }, "too long"},
 		{"free-text template", func(m *Message) { m.Template = "Hello there" }, "template must be"},
 		{"undotted template", func(m *Message) { m.Template = "reenrolment" }, "template must be"},
