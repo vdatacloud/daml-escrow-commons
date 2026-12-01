@@ -125,7 +125,7 @@ func (is *Issuer) token(w http.ResponseWriter, r *http.Request) {
 		aud = is.audience
 	}
 	extra := map[string]string{}
-	for _, k := range []string{"role", "origin_domain", "cid", "acr", "institution"} {
+	for _, k := range []string{"role", "origin_domain", "cid", "acr", "institution", "email_verified"} {
 		extra[k] = r.Form.Get(k)
 	}
 	tok, err := is.userToken(sub, email, aud, strings.Fields(r.Form.Get("scope")), extra, strings.Fields(r.Form.Get("signer_roles")), ttl)
@@ -140,6 +140,9 @@ func (is *Issuer) token(w http.ResponseWriter, r *http.Request) {
 // -- role, origin_domain, and a signing session's (PLAN.md Phase 79.5c, what
 // Okta's signing client puts in its tokens): the client (cid), the sign-in's
 // acr, the institution and the signer roles. Empty values are left out.
+// email_verified is true, as a provider that checked the address says
+// (daml-escrow PLAN.md 112.1.7: only a verified email names someone on a
+// draft); extra["email_verified"] = "false" mints an unverified one, for tests.
 func (is *Issuer) userToken(sub, email, aud string, scopes []string, extra map[string]string, roles []string, ttl int) (string, error) {
 	now := time.Now()
 	claims := map[string]any{
@@ -147,9 +150,13 @@ func (is *Issuer) userToken(sub, email, aud string, scopes []string, extra map[s
 		"iat": now.Unix(), "exp": now.Add(time.Duration(ttl) * time.Second).Unix(),
 		"scp": scopes, "auth_method": "oidc",
 		// Every token is a fresh sign-in (PLAN.md Phase 79.4/79.5c).
-		"auth_time": now.Unix(),
+		"auth_time":      now.Unix(),
+		"email_verified": extra["email_verified"] != "false",
 	}
 	for k, v := range extra {
+		if k == "email_verified" {
+			continue
+		}
 		if v != "" {
 			claims[k] = v
 		}
