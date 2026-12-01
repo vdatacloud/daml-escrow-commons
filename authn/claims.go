@@ -50,6 +50,10 @@ type Claims struct {
 	// emits them, and they are not part of the contract.
 	Role         string
 	OriginDomain string
+	// AuthMethod is a service's own session's `auth_method` (e.g. escrow-api's
+	// "wallet"), set only by SessionTokens.Verify: an IdP's token never sets
+	// it, whatever it claims.
+	AuthMethod string
 }
 
 // Organization is one organization in the token's `organization` claim.
